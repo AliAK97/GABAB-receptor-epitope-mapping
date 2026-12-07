@@ -68,7 +68,7 @@ def plddt_table(df, cif_dir, pae_dir, antigen_chains):
         for sample in df["sample_name"]
     }
     plddt_df = pd.DataFrame(per_prediction)
-    
+
     table = plddt_df.mean(axis=1).rename("plddt_mean_all").to_frame()
     table.index.names = ["chain", "residue_num", "residue_id"]
     table = table.reset_index().sort_values(["chain", "residue_num"])
@@ -96,6 +96,19 @@ def ddg_table(analysis_dir, name, antigen_chains, ddg_column):
                 ddg_column: round(values.mean(), 2),
             })
     return pd.DataFrame(rows)
+
+
+def fig3b_top10_column(table, fig3b_distance_csv, n_closest=10):
+    if not fig3b_distance_csv or not os.path.exists(fig3b_distance_csv):
+        table["fig3b_top10_closest"] = False
+        return table
+    distances = pd.read_csv(fig3b_distance_csv)
+    dist_column = next(c for c in distances.columns if c.startswith("avg_min_dist_top"))
+    merged = table.merge(distances[["residue_num_uniprot", dist_column]],
+                         on="residue_num_uniprot", how="left")
+    closest_index = merged[dist_column].dropna().nsmallest(n_closest).index
+    table["fig3b_top10_closest"] = merged.index.isin(closest_index)
+    return table
 
 
 def filter_and_normalize(counts, salt_bridges, plddt, ddg, n_all, top_n, plddt_cutoff,
@@ -164,6 +177,8 @@ if __name__ == "__main__":
                         help="Min fraction of all predictions with a 4 Å contact")
     parser.add_argument("--salt_bridge_fraction", type=float, default=0.10,
                         help="Min fraction of all predictions with a 4 Å salt bridge to report it")
+    parser.add_argument("--fig3b_distance_csv", type=str, default="",
+                        help="CSV of per-residue avg distance; flags the 10 closest retained residues")
     args = parser.parse_args()
 
     antigen_chains = [(args.antigen_chain, args.uniprot_correction)]
@@ -205,6 +220,8 @@ if __name__ == "__main__":
         n_all=len(df), top_n=args.top_n,
         plddt_cutoff=args.plddt_cutoff, contact_fraction=args.contact_fraction,
         salt_bridge_fraction=args.salt_bridge_fraction)
+
+    table = fig3b_top10_column(table, args.fig3b_distance_csv)
 
     table_path = os.path.join(analysis_dir, f"{name}_filtered_and_normalized.csv")
     table.to_csv(table_path, index=False)
