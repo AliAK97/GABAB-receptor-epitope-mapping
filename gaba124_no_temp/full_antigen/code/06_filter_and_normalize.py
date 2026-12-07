@@ -87,8 +87,6 @@ def ddg_table(analysis_dir, name, antigen_chains, ddg_column):
         scans = pd.concat([pd.read_csv(path, index_col="source_pdb") for path in paths])
         print(f"Chain {chain}: ΔΔG from {len(paths)} files, {len(scans)} structures")
 
-        # A residue is only scanned in structures where it lies within the interface
-        # cutoff, so its mean covers those structures only; mean() skips the blanks.
         for mutation, values in scans.items():
             rows.append({
                 "chain": chain,
@@ -123,6 +121,7 @@ def filter_and_normalize(counts, salt_bridges, plddt, ddg, n_all, top_n, plddt_c
     table = (counts.merge(plddt, on=KEY_COLUMNS, how="left")
                    .merge(salt_bridges, on=KEY_COLUMNS, how="left")
                    .merge(ddg, on=["chain", "residue_num_uniprot"], how="left"))
+    raw = table.copy()
     keep = ((table["plddt_mean_all"] > plddt_cutoff) &
             (table["count_4a_all"] > contact_fraction * n_all))
     table = table[keep].copy()
@@ -143,17 +142,15 @@ def filter_and_normalize(counts, salt_bridges, plddt, ddg, n_all, top_n, plddt_c
     table["salt_bridge_partners_4a_all"] = table["partners_4a_all"].fillna("").map(
         lambda partners: ", ".join(p.split(":")[0] for p in partners.split("; ") if p))
 
-    # Blank, not 0, so rare salt bridges stay uncolored in the heatmap.
     rare = table["salt_bridge_4a_all"] <= salt_bridge_fraction
     salt_columns = [c for c in fraction_columns if c.startswith("salt_bridge_")]
     table.loc[rare, salt_columns] = float("nan")
     table.loc[rare, "salt_bridge_partners_4a_all"] = ""
 
-    # Same order as the heatmap: contacts, ΔΔG, then salt bridges.
     ddg_column = [c for c in ddg.columns if c.startswith("ddg_")]
     contact_columns = [c for c in fraction_columns if c.startswith("contact_")]
-    return table[["chain", "residue", "plddt_mean_all"] + contact_columns + ddg_column
-                 + salt_columns + ["salt_bridge_partners_4a_all"]]
+    return raw, table[["chain", "residue", "plddt_mean_all"] + contact_columns + ddg_column
+                      + salt_columns + ["salt_bridge_partners_4a_all"]]
 
 
 if __name__ == "__main__":
@@ -215,11 +212,15 @@ if __name__ == "__main__":
                     ddg_column=f"ddg_mean_top{args.top_n}_{RANK_COLUMN}")
 
     # ── 5. Filter and normalize ─────────────
-    table = filter_and_normalize(
+    raw, table = filter_and_normalize(
         pd.read_csv(counts_path), pd.read_csv(salt_path), plddt, ddg,
         n_all=len(df), top_n=args.top_n,
         plddt_cutoff=args.plddt_cutoff, contact_fraction=args.contact_fraction,
         salt_bridge_fraction=args.salt_bridge_fraction)
+
+    raw_path = os.path.join(analysis_dir, f"{name}_residue_table_raw.csv")
+    raw.to_csv(raw_path, index=False)
+    print(f"Raw (unfiltered) residue table written to: {raw_path}")
 
     table = fig3b_top10_column(table, args.fig3b_distance_csv)
 
